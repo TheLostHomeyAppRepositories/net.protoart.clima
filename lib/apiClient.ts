@@ -248,9 +248,11 @@ export interface ApiEndpoints {
 // (observed 3.2 s success next to a >5 s timeout in diagnostics report bfbf88de, Dec 2026)
 const REQUEST_TIMEOUT_MS = 15000;
 
+
 class ApiClient {
     private readonly apiUrl: string;
     private readonly apiEndpoints: ApiEndpoints;
+    moduleTemperatureScale: 'C' | 'F' = 'C';
     // set only when a module password is configured; passed to every request below
     private readonly authHeaders?: Record<string, string>
 
@@ -269,7 +271,40 @@ class ApiClient {
             if (!response.ok) {
                 throw new Error(`HTTP error! status: ${response.status}`);
             }
-            return await response.json() as T;
+            const status = await response.json() as T;
+            const scale = (status as any)?.sys?.scale;
+            switch (scale) {
+                case 'C':
+                    this.moduleTemperatureScale = 'C';
+                    break;
+                case 'F': {
+                    this.moduleTemperatureScale = 'F';
+                    const heatpump = (status as any)?.heatpump;
+                    const sensor = (status as any)?.sensor;
+                    if (typeof heatpump?.set_temperature === 'number') {
+                        heatpump.set_temperature = this.convertTemperature(heatpump.set_temperature, this.moduleTemperatureScale, 'C');
+                    }
+                    if (typeof heatpump?.actual_temperature === 'number') {
+                        heatpump.actual_temperature = this.convertTemperature(heatpump.actual_temperature, this.moduleTemperatureScale, 'C');
+                    }
+                    if (typeof heatpump?.tout === 'number') {
+                        heatpump.tout = this.convertTemperature(heatpump.tout, this.moduleTemperatureScale, 'C');
+                    }
+                    if (typeof heatpump?.op?.tout === 'number') {
+                        heatpump.op.tout = this.convertTemperature(heatpump.op.tout, this.moduleTemperatureScale, 'C');
+                    }
+                    if (typeof sensor?.thermometer?.tact === 'number') {
+                        sensor.thermometer.tact = this.convertTemperature(sensor.thermometer.tact, this.moduleTemperatureScale, 'C');
+                    }
+                    if (typeof sensor?.external?.temperature === 'number') {
+                        sensor.external.temperature = this.convertTemperature(sensor.external.temperature, this.moduleTemperatureScale, 'C');
+                    }
+                    break;
+                }
+                default:
+                    throw new Error(`unsupported temperature scale: ${String(scale)}`);
+            }
+            return status;
         } catch (error) {
             throw new Error(`failed to get status: ${error instanceof Error ? error.message : 'unknown error'}`);
         }
@@ -307,7 +342,7 @@ class ApiClient {
     }
 
     async setTemperature(temperature: number): Promise<boolean> {
-        return this.setHeatpumpParam('set_temperature', temperature);
+        return this.setHeatpumpParam('set_temperature', this.convertTemperature(temperature, 'C', this.moduleTemperatureScale));
     }
 
     async setFanSpeed(fan_speed: any): Promise<boolean> {
@@ -323,6 +358,7 @@ class ApiClient {
     }
 
     async setRemoteTemperature(temperature: number): Promise<boolean> {
+        // This flow card already uses the module's scale.
         return this.setHeatpumpParam('remote_temperature', temperature);
     }
 
@@ -389,8 +425,21 @@ class ApiClient {
         }
     }
 
+    convertTemperature(temperature: number, fromScale: 'C' | 'F', toScale: 'C' | 'F'): number {
+        if (fromScale === toScale) {
+            return temperature;
+        }
+        // Unsupported runtime targets fall through the switch and return undefined.
+        switch (toScale) {
+            case 'C':
+                return (temperature - 32) * 5 / 9;
+            case 'F':
+                return temperature * 9 / 5 + 32;
+        }
+    }
+
     getTemperatureFromStatus(status: any): number {
-        // '-' thermometer name is the no-sensor sentinel (same gate as the humidity/battery
+        // '-' thermometer name means no sensor is connected (same gate as the humidity/battery
         // path): with no sensor connected its readings are not trustworthy, fall through
         if (status.sensor && status.sensor.thermometer && status.sensor.thermometer.name != '-') {
             // != null, not truthiness: a reading of exactly 0 (°C) is valid and must not be skipped

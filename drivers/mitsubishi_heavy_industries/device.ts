@@ -46,6 +46,7 @@ module.exports = class MitsubishiHeavyIndustriesDevice extends ClimateControlDev
             await this.setCapabilityValue(`${this.brand}_auto3d`, toBoolean(status.heatpump.auto3d));
             await this.setCapabilityValue('meter_power', status.heatpump.op.consumption);
             await this.setCapabilityValue('measure_power', status.heatpump.op.current * 230); // current in Amps, approximate W by using 230V
+            // A module reporting 0 means no outside reading.
             if (status.heatpump.oper || status.heatpump.op.outdoor != 0) {
                 // outside temperature is only reported when the unit is on
                 await this.setCapabilityValue('measure_temperature.outside', status.heatpump.op.outdoor);

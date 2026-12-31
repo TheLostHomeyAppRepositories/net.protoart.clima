@@ -35,7 +35,8 @@ module.exports = class MitsubishiElectricDevice extends ClimateControlDevice {
             await this.setCapabilityValue(`${this.brand}_defrost_active`, toBoolean(status.heatpump.defrost));
             await this.setCapabilityValue('meter_power', status.heatpump.tpcns);
             await this.setCapabilityValue('measure_power', status.heatpump.pinp);
-            if (status.heatpump.oper || status.heatpump.tout != 0) {
+            // A module reporting 0 means no outside reading; compare in Celsius so Fahrenheit cannot bypass this check.
+            if (status.heatpump.oper || status.heatpump.tout != this.apiClient.convertTemperature(0, this.apiClient.moduleTemperatureScale, 'C')) {
                 // outside temperature is only reported when the unit is on
                 await this.setCapabilityValue('measure_temperature.outside', status.heatpump.tout);
             }
